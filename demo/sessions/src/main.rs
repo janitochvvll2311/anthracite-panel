@@ -291,8 +291,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Config, String> {
                      [--state <dir>] [--listen <addr>] [--public-host <host>] [--max <n>] \
                      [--ttl-seconds <n>] [--port-base <n>] [--port-count <n>] [--trust-proxy] \
                      [--pow-difficulty <bits>] [--pow-ttl-seconds <n>]\n\
-                     The proof-of-work secret is read from ANTHRACITE_POW_SECRET; when it \
-                     is absent the launcher generates a random one for this process."
+                     The proof-of-work secret is read from ANTHRACITE_POW_SECRET \
+                     (at least 32 bytes); when it is absent the launcher generates a \
+                     random one for this process."
                 );
                 std::process::exit(0);
             }
@@ -300,17 +301,25 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Config, String> {
         }
     }
     let pow_secret = match std::env::var("ANTHRACITE_POW_SECRET") {
-        Ok(value) if !value.is_empty() => value.into_bytes(),
+        Ok(value) if !value.is_empty() => {
+            if value.len() < 32 {
+                return Err("ANTHRACITE_POW_SECRET must be at least 32 bytes".to_string());
+            }
+            value.into_bytes()
+        }
         _ => {
             eprintln!(
                 "warning: ANTHRACITE_POW_SECRET is unset; generating a random secret for \
                  this process (challenges become invalid on restart)"
             );
-            random_secret()
+            random_secret()?
         }
     };
     if !(4..=30).contains(&pow_difficulty) {
         return Err("--pow-difficulty must be between 4 and 30 bits".to_string());
+    }
+    if pow_ttl_seconds == 0 {
+        return Err("--pow-ttl-seconds must be at least 1 second".to_string());
     }
     if (public_host.is_some() || !listen.ip().is_loopback()) && pow_difficulty < 12 {
         return Err(
@@ -412,8 +421,17 @@ async fn start(
         println!("rate limit {ip}: {reason}");
         return error_page(StatusCode::TOO_MANY_REQUESTS, &reason);
     }
-    if let Err(reason) = verify_pow(&app, &form, &ip).await {
-        return challenge_failure(&app, &ip, &reason).await;
+    if let Err(failure) = verify_pow(&app, &form, &ip).await {
+        return match failure {
+            PowError::Expired => {
+                println!("expired challenge for {ip}");
+                error_page(
+                    StatusCode::BAD_REQUEST,
+                    "The challenge expired before it was submitted. Reload the page and try again.",
+                )
+            }
+            PowError::Rejected(reason) => challenge_failure(&app, &ip, &reason).await,
+        };
     }
     app.limiter.lock().await.record_success(&ip);
     if let Err(reason) = app
@@ -524,26 +542,33 @@ fn leading_zero_bits(bytes: &[u8]) -> u32 {
     bits
 }
 
+enum PowError {
+    Expired,
+    Rejected(String),
+}
+
 async fn verify_pow(
     app: &Arc<App>,
     form: &HashMap<String, String>,
     ip: &str,
-) -> Result<(), String> {
-    let challenge = field(form, "pow_challenge")?;
-    let signature = field(form, "pow_signature")?;
-    let nonce = field(form, "pow_nonce")?;
-    let expires: u64 = field(form, "pow_expires")?
+) -> Result<(), PowError> {
+    let challenge = field(form, "pow_challenge").map_err(PowError::Rejected)?;
+    let signature = field(form, "pow_signature").map_err(PowError::Rejected)?;
+    let nonce = field(form, "pow_nonce").map_err(PowError::Rejected)?;
+    let expires: u64 = field(form, "pow_expires")
+        .map_err(PowError::Rejected)?
         .parse()
-        .map_err(|_| "invalid expiry".to_string())?;
-    let difficulty: u8 = field(form, "pow_difficulty")?
+        .map_err(|_| PowError::Rejected("invalid expiry".to_string()))?;
+    let difficulty: u8 = field(form, "pow_difficulty")
+        .map_err(PowError::Rejected)?
         .parse()
-        .map_err(|_| "invalid difficulty".to_string())?;
+        .map_err(|_| PowError::Rejected("invalid difficulty".to_string()))?;
 
     if now_seconds() > expires {
-        return Err("expired challenge".to_string());
+        return Err(PowError::Expired);
     }
     if difficulty != app.config.pow.difficulty {
-        return Err("wrong difficulty".to_string());
+        return Err(PowError::Rejected("wrong difficulty".to_string()));
     }
     if !signature_valid(
         &app.config.pow,
@@ -553,17 +578,17 @@ async fn verify_pow(
         ip,
         signature,
     ) {
-        return Err("bad signature".to_string());
+        return Err(PowError::Rejected("bad signature".to_string()));
     }
     if !valid_pow(challenge, nonce, difficulty) {
-        return Err("invalid proof of work".to_string());
+        return Err(PowError::Rejected("invalid proof of work".to_string()));
     }
 
     let mut used = app.used_challenges.lock().await;
     let now = Instant::now();
     used.retain(|_, until| *until > now);
     if used.contains_key(challenge) {
-        return Err("challenge already used".to_string());
+        return Err(PowError::Rejected("challenge already used".to_string()));
     }
     used.insert(challenge.to_string(), now + app.config.pow.ttl);
     Ok(())
@@ -960,17 +985,15 @@ async fn cli_with_input(
     ))
 }
 
-fn random_secret() -> Vec<u8> {
+fn random_secret() -> Result<Vec<u8>, String> {
     let mut bytes = [0u8; 32];
-    if getrandom::fill(&mut bytes).is_err() {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0);
-        let fallback = now.to_le_bytes();
-        bytes[..fallback.len()].copy_from_slice(&fallback);
-    }
-    bytes.to_vec()
+    getrandom::fill(&mut bytes).map_err(|error| {
+        format!(
+            "reading randomness for the proof-of-work secret: {error}; \
+             set ANTHRACITE_POW_SECRET instead"
+        )
+    })?;
+    Ok(bytes.to_vec())
 }
 
 fn random_password() -> String {
@@ -1151,6 +1174,9 @@ fn landing_page(app: &App, ip: &str) -> Response {
         HeaderValue::from_str(csp).expect("a valid CSP"),
     );
     response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 async fn solve_js() -> Response {
@@ -1194,8 +1220,10 @@ function fail(message) {
   submit.disabled = true;
 }
 
-if (!window.Worker || !window.crypto || !window.crypto.subtle) {
-  fail("This browser cannot complete the proof-of-work challenge. Try a current browser.");
+if (!window.isSecureContext || !window.crypto || !window.crypto.subtle) {
+  fail("The proof-of-work challenge needs a secure connection (HTTPS) and a current browser. Open this demo over HTTPS.");
+} else if (!window.Worker) {
+  fail("This browser cannot run the Web Worker that solves the challenge. Try a current browser.");
 } else {
   const worker = new Worker("/solve-worker.js");
   worker.onmessage = (event) => {
@@ -1369,6 +1397,113 @@ mod tests {
         assert!(password.starts_with("demo-"));
         assert!(password.len() >= 32);
         assert_ne!(password, random_password());
+    }
+
+    fn test_app(difficulty: u8, ttl: Duration) -> Arc<App> {
+        Arc::new(App {
+            config: Config {
+                panel: PathBuf::from("panel"),
+                cli: PathBuf::from("cli"),
+                bundles: PathBuf::from("bundles"),
+                state: PathBuf::from("state"),
+                listen: "127.0.0.1:0".parse().unwrap(),
+                public_host: None,
+                max: 1,
+                ttl: Duration::from_secs(60),
+                trust_proxy: false,
+                pow: Pow {
+                    secret: b"test-secret".to_vec(),
+                    difficulty,
+                    ttl,
+                },
+                port_base: 0,
+                port_count: 0,
+            },
+            sessions: Mutex::new(BTreeMap::new()),
+            create_lock: Mutex::new(()),
+            limiter: Mutex::new(Limiter::default()),
+            used_challenges: Mutex::new(HashMap::new()),
+            next: AtomicU64::new(1),
+            client: Client::new(),
+        })
+    }
+
+    fn pow_form(challenge: &Challenge, nonce: &str) -> HashMap<String, String> {
+        HashMap::from([
+            ("pow_challenge".to_string(), challenge.challenge.clone()),
+            ("pow_expires".to_string(), challenge.expires.to_string()),
+            (
+                "pow_difficulty".to_string(),
+                challenge.difficulty.to_string(),
+            ),
+            ("pow_signature".to_string(), challenge.signature.clone()),
+            ("pow_nonce".to_string(), nonce.to_string()),
+        ])
+    }
+
+    #[tokio::test]
+    async fn verify_pow_checks_expiry_replay_difficulty_and_address() {
+        let app = test_app(4, Duration::from_secs(60));
+        let ip = "203.0.113.5";
+        let challenge = issue_challenge(&app.config.pow, ip, now_seconds());
+        let nonce = solve(&challenge.challenge, challenge.difficulty);
+        let form = pow_form(&challenge, &nonce);
+        assert!(verify_pow(&app, &form, ip).await.is_ok());
+        assert!(matches!(
+            verify_pow(&app, &form, ip).await,
+            Err(PowError::Rejected(_))
+        ));
+
+        let other = issue_challenge(&app.config.pow, ip, now_seconds());
+        let other_nonce = solve(&other.challenge, other.difficulty);
+        assert!(matches!(
+            verify_pow(&app, &pow_form(&other, &other_nonce), "203.0.113.6").await,
+            Err(PowError::Rejected(_))
+        ));
+
+        let wrong_difficulty = issue_challenge(&app.config.pow, ip, now_seconds());
+        let mut form = pow_form(
+            &wrong_difficulty,
+            &solve(&wrong_difficulty.challenge, wrong_difficulty.difficulty),
+        );
+        form.insert("pow_difficulty".to_string(), "5".to_string());
+        assert!(matches!(
+            verify_pow(&app, &form, ip).await,
+            Err(PowError::Rejected(_))
+        ));
+
+        let expired_at = now_seconds().saturating_sub(60);
+        let expired = Challenge {
+            challenge: "expired".to_string(),
+            expires: expired_at,
+            difficulty: 4,
+            signature: sign_challenge(&app.config.pow, "expired", expired_at, 4, ip),
+        };
+        assert!(matches!(
+            verify_pow(&app, &pow_form(&expired, &solve("expired", 4)), ip).await,
+            Err(PowError::Expired)
+        ));
+    }
+
+    #[test]
+    fn a_zero_pow_ttl_is_refused() {
+        let args = [
+            "--panel",
+            "panel",
+            "--cli",
+            "cli",
+            "--bundles",
+            "bundles",
+            "--pow-ttl-seconds",
+            "0",
+        ]
+        .into_iter()
+        .map(str::to_string);
+        let error = match parse(args) {
+            Ok(_) => panic!("a zero ttl must be refused"),
+            Err(error) => error,
+        };
+        assert!(error.contains("--pow-ttl-seconds"), "{error}");
     }
 
     fn solve(challenge: &str, difficulty: u8) -> String {

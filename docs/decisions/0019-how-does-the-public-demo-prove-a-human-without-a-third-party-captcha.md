@@ -53,6 +53,10 @@ difficulty so a client cannot pick easier parameters.
   invalidates outstanding challenges, which is acceptable for a demo.
 - Difficulty stays a deployment knob; it must be benchmarked when the client
   hardware or the address limits change.
+- The browser side needs a secure context: the public demo must be served over
+  HTTPS, because WebCrypto is unavailable otherwise.
+- `ANTHRACITE_POW_SECRET` must be at least 32 bytes when set; the launcher fails
+  to start instead of falling back to predictable key material.
 - No third-party availability, billing or privacy dependency remains on the
   session path.
 

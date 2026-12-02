@@ -446,18 +446,21 @@ A launcher that is not loopback, or that sets \`--public-host\`, requires at
 least 12 bits of proof-of-work difficulty. Set:
 
 \`\`\`sh
-ANTHRACITE_POW_SECRET=<secret>              # recommended; random per process if unset
+ANTHRACITE_POW_SECRET=<secret>              # >=32 bytes; random per process if unset
 ANTHRACITE_POW_DIFFICULTY=18                # default; minimum 12 for a public launcher
-ANTHRACITE_POW_TTL_SECONDS=300              # challenge lifetime
+ANTHRACITE_POW_TTL_SECONDS=300              # challenge lifetime; must be > 0
 ANTHRACITE_TRUST_PROXY=1                    # read CF-Connecting-IP / X-Forwarded-For
 \`\`\`
 
 The landing page issues a signed, short-lived challenge bound to the visitor's
 address; the browser finds a nonce with the required leading zero bits and the
 launcher verifies the signature, expiry, difficulty, nonce and replay before
-creating anything. \`Origin\`/\`Referer\` is checked on the form post. On a
-loopback launcher a lower difficulty is allowed, which keeps local development
-fast. \`--pow-difficulty\` and \`--pow-ttl-seconds\` override the environment.
+creating anything. \`Origin\`/\`Referer\` is checked on the form post. An expired
+challenge does not count as a failed challenge. The public launcher must be
+served over HTTPS: the browser solves the challenge with WebCrypto, which only
+exists in a secure context. On a loopback launcher a lower difficulty is
+allowed, which keeps local development fast. \`--pow-difficulty\` and
+\`--pow-ttl-seconds\` override the environment.
 
 Abuse limits: three sessions per address per hour, six per minute and sixty per
 hour globally, ten attempts per address per minute, and five failed challenges in

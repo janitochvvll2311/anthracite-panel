@@ -17,19 +17,23 @@ One panel and one emulator state per browser session, for the public demo.
   and `ANTHRACITE_PORT_COUNT` in the release image).
 - Abuse limits: three sessions per address per hour, six per minute and sixty
   per hour globally, ten attempts per address per minute, and five failed
-  challenges in ten minutes block that address for an hour. The session count is
-  capped by `--max` (8).
+  challenges in ten minutes block that address for an hour. An expired challenge
+  is not counted as a failure. The session count is capped by `--max` (8).
 - `SIGINT`/`SIGTERM` stop every child panel. State directories under
   `state/sessions/` are removed on expiry, not on shutdown.
 
 Proof-of-work configuration:
 
 ```sh
-ANTHRACITE_POW_SECRET=<secret>          # recommended; random per process if unset
+ANTHRACITE_POW_SECRET=<secret>          # >=32 bytes; random per process if unset
 ANTHRACITE_POW_DIFFICULTY=18            # default; >=12 for a public launcher
-ANTHRACITE_POW_TTL_SECONDS=300          # challenge lifetime
+ANTHRACITE_POW_TTL_SECONDS=300          # challenge lifetime; must be > 0
 ANTHRACITE_TRUST_PROXY=1                # read CF-Connecting-IP / X-Forwarded-For
 ```
+
+A public launcher must be served over HTTPS: the browser solves the challenge
+with WebCrypto, which only exists in a secure context. The landing page reports
+that requirement when it is opened over plain HTTP from another machine.
 
 The operator's proxy must overwrite `X-Forwarded-For` (or send
 `CF-Connecting-IP`); otherwise the per-address limits see the proxy's address.

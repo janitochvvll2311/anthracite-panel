@@ -81,7 +81,7 @@ files, users, routes and mounts persist until you delete the directory or use
 browser session**, no operator password, and a self-hosted proof-of-work gate.
 
 ```sh
-ANTHRACITE_POW_SECRET=<secret> \
+ANTHRACITE_POW_SECRET=<at-least-32-bytes> \
 ANTHRACITE_POW_DIFFICULTY=18 \
 ANTHRACITE_TRUST_PROXY=1 \
 ./run.sh --listen 0.0.0.0:8091 --public-host demo.example
@@ -92,7 +92,9 @@ ANTHRACITE_TRUST_PROXY=1 \
   browser finds a nonce with the required leading zero bits and submits it. The
   server verifies the signature, expiry, difficulty, nonce and replay before it
   creates a session. `Origin`/`Referer` is checked too. A public launcher
-  requires at least 12 bits of difficulty.
+  requires at least 12 bits of difficulty, and the page must be served over
+  HTTPS because WebCrypto only runs in a secure context. An expired challenge is
+  rejected without counting as a failed challenge.
 - `POST /start` creates a panel on its own port with a fresh state, changes the
   panel's generated password to a random secret, logs the visitor in through the
   engine's session endpoint and forwards the session cookie. The visitor never
