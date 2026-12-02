@@ -564,9 +564,6 @@ async fn verify_pow(
         .parse()
         .map_err(|_| PowError::Rejected("invalid difficulty".to_string()))?;
 
-    if now_seconds() > expires {
-        return Err(PowError::Expired);
-    }
     if difficulty != app.config.pow.difficulty {
         return Err(PowError::Rejected("wrong difficulty".to_string()));
     }
@@ -579,6 +576,12 @@ async fn verify_pow(
         signature,
     ) {
         return Err(PowError::Rejected("bad signature".to_string()));
+    }
+    // Only a challenge the launcher signed can expire: an unsigned or tampered
+    // POST is an ordinary failure, so it cannot dodge the abuse block by
+    // sending a past expiry.
+    if now_seconds() > expires {
+        return Err(PowError::Expired);
     }
     if !valid_pow(challenge, nonce, difficulty) {
         return Err(PowError::Rejected("invalid proof of work".to_string()));
@@ -1482,6 +1485,17 @@ mod tests {
         assert!(matches!(
             verify_pow(&app, &pow_form(&expired, &solve("expired", 4)), ip).await,
             Err(PowError::Expired)
+        ));
+
+        let forged = Challenge {
+            challenge: "forged".to_string(),
+            expires: expired_at,
+            difficulty: 4,
+            signature: "00".repeat(32),
+        };
+        assert!(matches!(
+            verify_pow(&app, &pow_form(&forged, "0"), ip).await,
+            Err(PowError::Rejected(_))
         ));
     }
 
