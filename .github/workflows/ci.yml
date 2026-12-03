@@ -58,6 +58,15 @@ jobs:
       - name: Test
         run: cargo test --manifest-path demo/emulator/Cargo.toml
 
+      - name: Format sessions
+        run: cargo fmt --manifest-path demo/sessions/Cargo.toml --all --check
+
+      - name: Lint sessions
+        run: cargo clippy --manifest-path demo/sessions/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test sessions
+        run: cargo test --manifest-path demo/sessions/Cargo.toml
+
   apps:
     name: apps
     runs-on: ubuntu-latest
