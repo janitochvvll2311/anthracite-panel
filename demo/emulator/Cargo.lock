@@ -4,14 +4,14 @@ version = 4
 
 [[package]]
 name = "anth-bundle"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anth-error",
 ]
 
 [[package]]
 name = "anth-contract"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anth-bundle",
  "anth-error",
@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "anth-error"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -49,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "anth-service"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anth-error",
  "base64",
@@ -689,9 +689,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.8.2"
+version = "9.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d8dbe089cf6b0448b78f5fc50139ab5aaa40d08ac07cdc1baf2c13add35fcce"
+checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
