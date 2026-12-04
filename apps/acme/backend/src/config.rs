@@ -281,7 +281,7 @@ impl Config {
 
 /// Refuses loopback, link-local, unique-local, private and cloud-metadata
 /// addresses. A hostname is not resolved here; the request path resolves it and
-/// [`check_public_target`] repeats the test on every address.
+/// `ensure_public_target` repeats the test on every address.
 pub fn is_private_host(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     if host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost") {
