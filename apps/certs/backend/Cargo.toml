@@ -14,7 +14,7 @@ anth-contract = { path = "../../../engine/contract" }
 anth-service = { path = "../../../sdk/rust/service" }
 ed25519-dalek = { version = "2", features = ["pkcs8"] }
 p256 = { version = "0.13", features = ["pkcs8"] }
-rsa = "0.9"
+rsa = "0.10"
 rustls-pemfile = "2"
 rustls-pki-types = "1"
 serde = { version = "1", features = ["derive"] }
