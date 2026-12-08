@@ -53,6 +53,7 @@ import { mountManager } from "./manager";
 import { defaultView } from "./defaults";
 import { renderIcon } from "./icons";
 import { groupFor, groupViews, type ViewGroup } from "./groups";
+import { mountUiSpike } from "./ui/spike";
 
 type DegradedApp = {
   app: string;
@@ -1933,6 +1934,9 @@ window.addEventListener("focus", () => void refresh());
 
 applyViewport();
 void loadPanelConfig().then(() => refresh());
+if (new URLSearchParams(window.location.search).get("ui") === "spike") {
+  mountUiSpike();
+}
 window.setInterval(() => {
   if (!document.hidden) void refresh();
 }, 10_000);
