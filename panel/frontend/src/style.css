@@ -1989,3 +1989,111 @@ html[data-viewport="mobile"] .settings-section-body {
     transition: none;
   }
 }
+
+/* Declarative UI preview (`?ui=spike`). The renderer maps semantic primitives
+   to the panel tokens; no author CSS is involved. */
+.ui-spike {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  grid-template-rows: 54px auto 1fr;
+  background: var(--bg);
+}
+.ui-spike-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.ui-spike-title {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.ui-spike-title strong {
+  font-size: 14px;
+}
+.ui-spike-title .muted {
+  font-size: 12px;
+}
+.ui-spike-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.ui-spike-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-spike-body {
+  overflow: auto;
+  padding: 24px;
+}
+.ui-view {
+  max-width: 960px;
+  margin: 0 auto 24px;
+  padding: 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.ui-view-title {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+.ui-text {
+  margin: 0 0 14px;
+  color: var(--muted);
+}
+.ui-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ui-table th,
+.ui-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--line-soft);
+}
+.ui-table th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.ui-table tr:last-child td {
+  border-bottom: 0;
+}
+.ui-row-link {
+  cursor: pointer;
+}
+.ui-row-link:hover,
+.ui-row-link:focus-visible {
+  background: var(--panel-2);
+  outline: none;
+}
+.ui-empty {
+  color: var(--muted-2);
+  text-align: center;
+}
+.ui-error {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px;
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+}
