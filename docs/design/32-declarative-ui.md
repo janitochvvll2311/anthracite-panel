@@ -57,6 +57,11 @@ Web renderer        panel shell + tokens           (client)
 TUI renderer        OpenTUI shell + theme          (client)
 ```
 
+The Web renderer targets a small `WidgetAdapter`; the current panel components are
+the first implementation. Lumbre UI is a candidate implementation of that adapter
+and is evaluated separately in [33](33-lumbre-ui-evaluation.md). It is not the
+base of the schema or the runtime.
+
 ## 4. Contract
 
 ### 4.1 Manifest
