@@ -1,0 +1,5 @@
+# The TUI links OpenTUI's native renderer. The archive is fetched per host by
+# `scripts/fetch-opentui.sh`; Cargo resolves this relative to `tui/`.
+[env]
+OPENTUI_LIB_DIR = { value = "../vendor/opentui-native", relative = true }
+OPENTUI_LIB_HINT = "run scripts/fetch-opentui.sh from the repository root"

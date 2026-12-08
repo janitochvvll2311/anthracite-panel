@@ -5,13 +5,19 @@ edition.workspace = true
 license.workspace = true
 description = "The `anth` command: a thin client for the Anthracite engine"
 
+[features]
+# The local developer workflow (`anth app new|build|...`). The TUI links the
+# `Client` library only and turns it off, so it does not pull the app toolchain.
+default = ["dev"]
+dev = ["dep:cargo-anth"]
+
 [[bin]]
 name = "anth"
 path = "src/main.rs"
 
 [dependencies]
 anth-contract = { path = "../../../engine/contract" }
-cargo-anth = { path = "../cargo-anth" }
+cargo-anth = { path = "../cargo-anth", optional = true }
 form_urlencoded = "1"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }

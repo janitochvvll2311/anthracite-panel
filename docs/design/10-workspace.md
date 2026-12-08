@@ -2,7 +2,7 @@
 
 > Part of the [design index](../../DESIGN.md).
 
-Four Rust workspaces and three Bun ones. They are separate on purpose: a
+Five Rust workspaces and three Bun ones. They are separate on purpose: a
 dependency that should not exist becomes unrepresentable instead of merely
 discouraged.
 
@@ -31,6 +31,9 @@ sdk/                       the compatibility boundary
   ts/
     panel/                 iframe bridge, slot mounting, base components
     client/                generated TypeScript client
+
+tui/                       Rust workspace: bin `anth-tui`, the terminal client
+  src/                     OpenTUI shell; links the native renderer (fetched)
 
 panel/                     the official implementation
   backend/                 Rust workspace: bin `anth-panel`, embeds frontend/dist
@@ -65,6 +68,10 @@ The `anth` binary comes from `sdk/rust/cli`; the official distribution ships it
 next to `anth-panel` instead of having the panel compile it, so a headless
 deployment still has a client.
 
+`anth-tui` is a second client with the same engine API. Its renderer is a native
+OpenTUI library, fetched into `vendor/` by `scripts/fetch-opentui.sh` and never
+committed; the workspace boundary keeps that dependency out of the SDK.
+
 The normative artifacts are `engine/wit/` and the documents under `docs/design/`.
 There is no separate `docs/contracts/`: a second copy of the contract is a second
 truth.
@@ -75,8 +82,10 @@ truth.
 engine/*        <-  sdk/rust/panel  <-  panel/backend
 engine/*        <-  sdk/rust/guest  <-  apps/*
 engine/*        <-  sdk/rust/cli
+engine/*        <-  tui/
 engine/*        <-  sdk/rust/conformance
 engine/*        <-  sdk/rust/signer
+sdk/rust/cli    <-  tui/
 sdk/ts/panel    <-  panel/frontend,  apps/*/frontend
 
 forbidden:  panel/backend -> engine/*        (only through the SDK)
@@ -94,7 +103,7 @@ only lives in a document is a rule that will be broken.
 
 ### 10.2 One target directory
 
-The engine, SDK and panel workspaces share `build.target-dir` through the root
+The engine, SDK, panel and TUI workspaces share `build.target-dir` through the root
 `.cargo/config.toml`. Without it, `wasmtime` is compiled three times and every
 full build pays for it. Separate workspaces buy isolation, not separate compilers.
 

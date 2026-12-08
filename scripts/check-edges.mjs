@@ -25,6 +25,7 @@ const WORKSPACES = [
   "engine/Cargo.toml",
   "sdk/rust/Cargo.toml",
   "panel/backend/Cargo.toml",
+  "tui/Cargo.toml",
   "apps/Cargo.toml",
   "demo/emulator/Cargo.toml",
   "demo/sessions/Cargo.toml",

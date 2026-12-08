@@ -49,3 +49,6 @@ credentials.txt
 .idea/
 .vscode/
 Thumbs.db
+
+# The OpenTUI native archive is fetched per host, never committed.
+/vendor/

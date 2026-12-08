@@ -59,7 +59,7 @@ A tag is cut from the branch it publishes and is never moved or reused.
 
 ## Workspaces
 
-Four Rust workspaces and three Bun ones. They are separate on purpose: a
+Five Rust workspaces and three Bun ones. They are separate on purpose: a
 dependency that should not exist becomes unrepresentable instead of discouraged.
 
 - `engine/` — the platform: `contract`, `runtime`, `compose`, `auth`, `api`,
@@ -71,6 +71,10 @@ dependency that should not exist becomes unrepresentable instead of discouraged.
   CLI behind `cargo anth` and `anth app ...`).
 - `panel/backend/` — the official panel binary; links the SDK, mounts the engine
   router, wires the CLI and embeds `panel/frontend/dist`.
+- `tui/` — the terminal client: the OpenTUI shell and renderer. Its own
+  workspace because it links a native GUI library that the SDK and the panel
+  must not inherit; `scripts/fetch-opentui.sh` fetches it and `vendor/` stays
+  out of git.
 - `apps/` — app bundles. Its own workspace; never built for the host.
 - Bun: `sdk/ts/`, `panel/frontend/`, `apps/*/frontend/`.
 
@@ -83,6 +87,7 @@ must not depend on the panel SDK.
 ```bash
 (cd engine && cargo test --workspace)
 (cd sdk/rust && cargo test --workspace)
+(cd tui && cargo test)
 (cd panel/backend && cargo test --workspace)
 
 cargo fmt --all --check
