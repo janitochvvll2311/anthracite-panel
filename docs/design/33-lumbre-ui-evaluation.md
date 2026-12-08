@@ -1,8 +1,8 @@
 # 33 — Lumbre UI as the base for the Web renderer
 
-> **Status:** evaluation for the `feat/declarative-ui` spike. No code depends on
-> this decision yet. It records whether Lumbre UI should be the Web component
-> layer and whether the spike should wait for its first version.
+> **Status:** evaluation accepted on 2026-12-08. The `WidgetAdapter` boundary is
+> the decision for the spike; adopting Lumbre remains a separate decision gated
+> by the checklist in §8.
 
 ## 1. Executive summary
 

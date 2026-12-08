@@ -1,8 +1,8 @@
 # 32 — A declarative UI contract for Web and TUI
 
-> **Status:** proposal on the `feat/declarative-ui` integration branch. It is not
-> a commitment until the spike meets the exit criteria in §9. The design
-> decisions in this document are not binding yet.
+> **Status:** accepted for the `feat/declarative-ui` spike on 2026-12-08. It is
+> not a commitment to a release until the spike meets the exit criteria in §9.
+> The design decisions in this document are binding for the spike only.
 
 ## 1. Problem
 
