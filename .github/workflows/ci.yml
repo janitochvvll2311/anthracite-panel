@@ -38,6 +38,33 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+  tui:
+    name: tui
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tui
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.99.1"
+          components: rustfmt, clippy
+
+      - name: Native renderer
+        working-directory: .
+        run: scripts/fetch-opentui.sh
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test
+
   demo:
     name: demo
     runs-on: ubuntu-latest
