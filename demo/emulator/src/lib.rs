@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
@@ -155,9 +155,7 @@ impl Emulator {
         };
         let lock_path = path.with_extension("lock");
         if let Some(parent) = lock_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                Error::internal(format!("creating {}: {error}", parent.display()))
-            })?;
+            shared_dir(parent)?;
         }
         let file = OpenOptions::new()
             .create(true)
@@ -168,6 +166,17 @@ impl Emulator {
             .map_err(|error| {
                 Error::internal(format!("opening {}: {error}", lock_path.display()))
             })?;
+        // Every demo service runs under its own derived uid but the engine gid;
+        // the lock is group-shared like the snapshot it protects. A service that
+        // did not create the inode cannot chmod it, and does not need to.
+        if let Err(error) = file.set_permissions(std::fs::Permissions::from_mode(0o660)) {
+            if error.kind() != std::io::ErrorKind::PermissionDenied {
+                return Err(Error::internal(format!(
+                    "setting {} to 0660: {error}",
+                    lock_path.display()
+                )));
+            }
+        }
         // SAFETY: `file` is open for the lifetime of the guard; `flock` has no
         // memory preconditions and the descriptor is valid.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
@@ -294,16 +303,14 @@ impl Emulator {
         })
         .map_err(|error| Error::internal(format!("encoding host state: {error}")))?;
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                Error::internal(format!("creating {}: {error}", parent.display()))
-            })?;
+            shared_dir(parent)?;
         }
         let temporary = path.with_extension("json.tmp");
         std::fs::write(&temporary, &bytes).map_err(|error| {
             Error::internal(format!("writing {}: {error}", temporary.display()))
         })?;
-        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600)).map_err(
-            |error| Error::internal(format!("setting {} to 0600: {error}", temporary.display())),
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o660)).map_err(
+            |error| Error::internal(format!("setting {} to 0660: {error}", temporary.display())),
         )?;
         std::fs::rename(&temporary, path)
             .map_err(|error| Error::internal(format!("publishing {}: {error}", path.display())))
@@ -1003,6 +1010,21 @@ fn normalize(path: &str) -> Result<String, Error> {
         }
     }
     Ok(format!("/{}", parts.join("/")))
+}
+
+fn shared_dir(path: &Path) -> Result<(), Error> {
+    std::fs::create_dir_all(path)
+        .map_err(|error| Error::internal(format!("creating {}: {error}", path.display())))?;
+    // Only the creator owns the directory; the rest inherit the mode. A
+    // permission error means another service already shared it.
+    match std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o770)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => Ok(()),
+        Err(error) => Err(Error::internal(format!(
+            "setting {} to 0770: {error}",
+            path.display()
+        ))),
+    }
 }
 
 fn entry(path: &str, node: &Node) -> Value {
@@ -2469,6 +2491,36 @@ mod tests {
                 .kind(),
             ErrorKind::NotFound
         );
+    }
+
+    #[test]
+    fn shared_state_is_group_shared() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir()
+            .join("anthracite-panel")
+            .join(format!("shared-modes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("emulator").join("host.json");
+        let emulator = Emulator::open(Some(path.clone())).expect("open");
+        emulator
+            .call(
+                STORAGE,
+                "attach",
+                json!({"device": "/dev/sdc", "mountpoint": "/media/sd", "filesystem": "exfat"}),
+            )
+            .expect("attach persists the snapshot");
+
+        let mode = |path: &std::path::Path| {
+            std::fs::metadata(path)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(mode(path.parent().expect("parent")), 0o770);
+        assert_eq!(mode(&path), 0o660);
+        assert_eq!(mode(&path.with_extension("lock")), 0o660);
     }
 
     #[test]
