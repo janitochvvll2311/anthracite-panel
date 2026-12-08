@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anth_compose::bundle::{self, Options};
 use anth_compose::keys::{Distribution, Keyring};
 use anth_contract::{Error, TrustedKey, KEY_VERSION};
+use quick_xml::events::Event;
+use quick_xml::Reader;
+use sha2::{Digest, Sha256};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -103,6 +106,9 @@ pub fn validate(bundle: &[u8], request: &Request) -> Result<Report, Error> {
             &Distribution::embedded(),
         )?;
         let manifest = staged.manifest();
+        if let Some(ui) = &manifest.ui {
+            check_ui(&staged, ui)?;
+        }
         Ok(Report {
             id: manifest.app.id.clone(),
             version: manifest.app.version.clone(),
@@ -130,6 +136,139 @@ pub fn validate(bundle: &[u8], request: &Request) -> Result<Report, Error> {
     })();
     let _ = fs::remove_dir_all(&state);
     result
+}
+
+fn check_ui(
+    staged: &bundle::StagedBundle,
+    ui: &anth_contract::manifest::UiSection,
+) -> Result<(), Error> {
+    check_ui_asset(staged.root(), &ui.source, &ui.sha256, "UI document")?;
+    let bytes = fs::read(staged.root().join(&ui.source))
+        .map_err(|_| Error::invalid(format!("the UI document `{}` cannot be read", ui.source)))?;
+    check_xml(&bytes, &ui.source)?;
+    for behavior in &ui.behavior {
+        check_ui_asset(
+            staged.root(),
+            &behavior.source,
+            &behavior.sha256,
+            "UI behaviour",
+        )?;
+        let wasm = fs::read(staged.root().join(&behavior.source)).map_err(|_| {
+            Error::invalid(format!(
+                "the UI behaviour `{}` cannot be read",
+                behavior.source
+            ))
+        })?;
+        if !wasm.starts_with(b"\0asm") {
+            return Err(Error::invalid(format!(
+                "the UI behaviour `{}` is not a wasm module",
+                behavior.source
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_ui_asset(
+    root: &std::path::Path,
+    source: &str,
+    sha256: &str,
+    what: &str,
+) -> Result<(), Error> {
+    let bytes = fs::read(root.join(source))
+        .map_err(|_| Error::invalid(format!("the {what} `{source}` cannot be read")))?;
+    let hash: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if hash != sha256 {
+        return Err(Error::invalid(format!(
+            "the {what} `{source}` does not match its manifest hash"
+        )));
+    }
+    Ok(())
+}
+
+/// The root element: local name `views` and `schema="1"`.
+fn check_root(element: &quick_xml::events::BytesStart<'_>, source: &str) -> Result<(), Error> {
+    if element.name().local_name().as_ref() != b"views" {
+        return Err(Error::invalid(format!(
+            "the UI document `{source}` must have a `views` root"
+        )));
+    }
+    let mut schema = None;
+    for attribute in element.attributes().with_checks(false) {
+        let attribute = attribute.map_err(|error| {
+            Error::invalid(format!(
+                "the UI document `{source}` has a bad attribute: {error}"
+            ))
+        })?;
+        if attribute.key.local_name().as_ref() == b"schema" {
+            schema = Some(
+                attribute
+                    .unescape_value()
+                    .map_err(|error| {
+                        Error::invalid(format!(
+                            "the UI document `{source}` has a bad schema: {error}"
+                        ))
+                    })?
+                    .into_owned(),
+            );
+        }
+    }
+    if schema.as_deref() != Some("1") {
+        return Err(Error::invalid(format!(
+            "the UI document `{source}` must declare schema=\"1\""
+        )));
+    }
+    Ok(())
+}
+
+/// The declarative UI document must be well-formed and declare `schema="1"`.
+/// The engine serves the bytes; the conformance kit is where the XML contract
+/// is checked.
+fn check_xml(bytes: &[u8], source: &str) -> Result<(), Error> {
+    let mut reader = Reader::from_reader(bytes);
+    reader.config_mut().trim_text(true);
+    let mut depth = 0usize;
+    let mut seen_root = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(element)) => {
+                if depth == 0 {
+                    check_root(&element, source)?;
+                    seen_root = true;
+                }
+                depth += 1;
+            }
+            Ok(Event::Empty(element)) => {
+                if depth == 0 {
+                    check_root(&element, source)?;
+                    seen_root = true;
+                }
+            }
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
+            Ok(Event::Eof) => break,
+            Err(error) => {
+                return Err(Error::invalid(format!(
+                    "the UI document `{source}` is not well-formed XML at byte {}: {error}",
+                    reader.buffer_position()
+                )));
+            }
+            _ => {}
+        }
+    }
+    if !seen_root {
+        return Err(Error::invalid(format!(
+            "the UI document `{source}` has no root element"
+        )));
+    }
+    if depth != 0 {
+        return Err(Error::invalid(format!(
+            "the UI document `{source}` is not balanced"
+        )));
+    }
+    Ok(())
 }
 
 fn scratch() -> PathBuf {
@@ -298,5 +437,33 @@ mod tests {
             0o700
         );
         fs::remove_dir_all(&state).expect("cleanup");
+    }
+
+    #[test]
+    fn a_declarative_ui_document_is_checked() {
+        check_xml(
+            br#"<ui:views xmlns:ui="https://anthracite.dev/ui/1" schema="1"><ui:view/></ui:views>"#,
+            "ui/app.xml",
+        )
+        .expect("valid");
+    }
+
+    #[test]
+    fn a_ui_document_needs_a_views_root() {
+        let error = check_xml(b"<other/>", "ui/app.xml").expect_err("root");
+        assert!(error.to_string().contains("views"), "{error}");
+    }
+
+    #[test]
+    fn a_ui_document_needs_schema_one() {
+        let error =
+            check_xml(br#"<ui:views xmlns:ui="x" schema="2"/>"#, "ui/app.xml").expect_err("schema");
+        assert!(error.to_string().contains("schema=\"1\""), "{error}");
+    }
+
+    #[test]
+    fn a_malformed_ui_document_is_refused() {
+        let error = check_xml(b"<ui:views", "ui/app.xml").expect_err("xml");
+        assert!(error.to_string().contains("well-formed"), "{error}");
     }
 }

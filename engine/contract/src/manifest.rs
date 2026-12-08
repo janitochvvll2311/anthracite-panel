@@ -49,6 +49,10 @@ pub struct Manifest {
     pub route: Vec<RouteSection>,
     #[serde(default)]
     pub slot: Vec<SlotSection>,
+    /// A declarative UI document and its per-component behaviour modules.
+    /// Optional: apps that only ship Web modules keep working.
+    #[serde(default)]
+    pub ui: Option<UiSection>,
     #[serde(default)]
     pub cli: Vec<CliSection>,
     #[serde(default)]
@@ -280,6 +284,31 @@ pub struct CliSection {
     pub verb: String,
 }
 
+/// The declarative UI document (§32). The engine validates the shape and the
+/// hashes and serves the bytes; it never interprets the XML.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiSection {
+    /// The UI schema major version. This engine speaks 1.
+    pub schema: u32,
+    /// The XML document, relative to the bundle root and under `ui/`.
+    pub source: String,
+    pub sha256: String,
+    /// Per-component behaviour modules. Optional.
+    #[serde(default)]
+    pub behavior: Vec<UiBehaviorSection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiBehaviorSection {
+    /// The component the module handles, e.g. `confirm-button`.
+    pub component: String,
+    /// The wasm module, relative to the bundle root and under `ui/`.
+    pub source: String,
+    pub sha256: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LimitsSection {
@@ -316,8 +345,17 @@ impl Manifest {
         assets
     }
 
-    /// The hash of any path the bundle may serve: a UI module or an icon asset.
+    /// The hash of any path the bundle may serve: a UI module, a declarative UI
+    /// document, a UI behaviour module or an icon asset.
     pub fn asset_sha256(&self, path: &str) -> Option<&str> {
+        if let Some(ui) = &self.ui {
+            if ui.source == path {
+                return Some(ui.sha256.as_str());
+            }
+            if let Some(behavior) = ui.behavior.iter().find(|item| item.source == path) {
+                return Some(behavior.sha256.as_str());
+            }
+        }
         self.slot
             .iter()
             .find(|slot| slot.module == path)
@@ -415,6 +453,9 @@ impl Manifest {
             self.app.icon_sha256.as_deref(),
             "app icon",
         )?;
+        if let Some(ui) = &self.ui {
+            check_ui(ui)?;
+        }
         if let Some(alias) = &self.app.alias {
             if !is_kebab(alias) {
                 return Err(Error::invalid(format!(
@@ -1277,6 +1318,69 @@ fn check_module(module: &str) -> Result<(), Error> {
     if !(module.ends_with(".js") || module.ends_with(".mjs") || module.ends_with(".css")) {
         return Err(Error::invalid(format!(
             "the UI module `{module}` is not a .js, .mjs or .css file"
+        )));
+    }
+    Ok(())
+}
+
+/// The declarative UI contract (§32): schema 1, one XML document and optional
+/// per-component wasm modules, all under `ui/` and hash-pinned.
+fn check_ui(ui: &UiSection) -> Result<(), Error> {
+    if ui.schema != 1 {
+        return Err(Error::invalid(format!(
+            "the UI schema {} is not supported; this engine speaks 1",
+            ui.schema
+        )));
+    }
+    check_ui_asset(&ui.source, "UI document", ".xml")?;
+    if !is_sha256(&ui.sha256) {
+        return Err(Error::invalid(
+            "the UI document `sha256` is not 64 lowercase hex",
+        ));
+    }
+    let mut components = std::collections::BTreeSet::new();
+    let mut sources = std::collections::BTreeSet::new();
+    sources.insert(ui.source.as_str());
+    for behavior in &ui.behavior {
+        if !is_kebab(&behavior.component) {
+            return Err(Error::invalid(format!(
+                "`{}` is not a valid UI component name",
+                behavior.component
+            )));
+        }
+        if !components.insert(behavior.component.as_str()) {
+            return Err(Error::invalid(format!(
+                "the UI component `{}` has two behaviour modules",
+                behavior.component
+            )));
+        }
+        check_ui_asset(&behavior.source, "UI behaviour", ".wasm")?;
+        if !sources.insert(behavior.source.as_str()) {
+            return Err(Error::invalid(format!(
+                "the UI asset `{}` is declared twice",
+                behavior.source
+            )));
+        }
+        if !is_sha256(&behavior.sha256) {
+            return Err(Error::invalid(format!(
+                "the UI behaviour `{}` has no 64 lowercase hex sha256",
+                behavior.component
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_ui_asset(path: &str, what: &str, extension: &str) -> Result<(), Error> {
+    check_relative(path, what)?;
+    if !path.starts_with("ui/") {
+        return Err(Error::invalid(format!(
+            "the {what} `{path}` must live under `ui/`"
+        )));
+    }
+    if !path.ends_with(extension) {
+        return Err(Error::invalid(format!(
+            "the {what} `{path}` is not a {extension} file"
         )));
     }
     Ok(())
@@ -2321,5 +2425,68 @@ interface = "example:proxy/edge@1.0.0"
         assert!(service.listen.is_empty());
         assert!(service.egress.is_empty());
         assert!(!service.uses_broker());
+    }
+
+    fn with_ui(schema: u32, source: &str, behavior: &str, doc_hash: &str) -> String {
+        format!(
+            "{VALID}\n[ui]\nschema = {schema}\nsource = \"{source}\"\nsha256 = \"{doc_hash}\"\n{behavior}"
+        )
+    }
+
+    #[test]
+    fn a_declarative_ui_is_validated_and_served() {
+        let doc_hash = "c".repeat(64);
+        let behavior_hash = "d".repeat(64);
+        let behavior = format!(
+            "\n[[ui.behavior]]\ncomponent = \"confirm-button\"\nsource = \"ui/confirm-button.wasm\"\nsha256 = \"{behavior_hash}\"\n"
+        );
+        let text = with_ui(1, "ui/app.xml", &behavior, &doc_hash);
+        let manifest = Manifest::parse(&text).expect("parse");
+        manifest.validate().expect("validate");
+        assert_eq!(manifest.asset_sha256("ui/app.xml"), Some(doc_hash.as_str()));
+        assert_eq!(
+            manifest.asset_sha256("ui/confirm-button.wasm"),
+            Some(behavior_hash.as_str())
+        );
+        assert_eq!(manifest.asset_sha256("ui/missing.xml"), None);
+    }
+
+    #[test]
+    fn an_unknown_ui_schema_is_refused() {
+        let text = with_ui(2, "ui/app.xml", "", &"c".repeat(64));
+        let manifest = Manifest::parse(&text).expect("parse");
+        let error = manifest.validate().expect_err("schema");
+        assert!(error.to_string().contains("schema 2"), "{error}");
+    }
+
+    #[test]
+    fn a_ui_document_outside_ui_is_refused() {
+        let text = with_ui(1, "web/app.xml", "", &"c".repeat(64));
+        let manifest = Manifest::parse(&text).expect("parse");
+        let error = manifest.validate().expect_err("path");
+        assert!(error.to_string().contains("under `ui/`"), "{error}");
+    }
+
+    #[test]
+    fn a_ui_document_must_be_xml() {
+        let text = with_ui(1, "ui/app.js", "", &"c".repeat(64));
+        let manifest = Manifest::parse(&text).expect("parse");
+        let error = manifest.validate().expect_err("extension");
+        assert!(error.to_string().contains("not a .xml file"), "{error}");
+    }
+
+    #[test]
+    fn two_behaviour_modules_for_one_component_are_refused() {
+        let hash = "c".repeat(64);
+        let behavior = format!(
+            "\n[[ui.behavior]]\ncomponent = \"confirm-button\"\nsource = \"ui/a.wasm\"\nsha256 = \"{hash}\"\n\n[[ui.behavior]]\ncomponent = \"confirm-button\"\nsource = \"ui/b.wasm\"\nsha256 = \"{hash}\"\n"
+        );
+        let text = with_ui(1, "ui/app.xml", &behavior, &hash);
+        let manifest = Manifest::parse(&text).expect("parse");
+        let error = manifest.validate().expect_err("duplicate");
+        assert!(
+            error.to_string().contains("two behaviour modules"),
+            "{error}"
+        );
     }
 }
