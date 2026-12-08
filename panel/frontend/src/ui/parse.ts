@@ -23,9 +23,10 @@ function parseTable(element: Element): UiTable {
     field: column.getAttribute("field") ?? "",
     label: column.getAttribute("label") ?? column.getAttribute("field") ?? "",
   }));
-  const rows = children(element, "row").map((row) =>
-    children(row, "cell").map((cell) => (cell.textContent ?? "").trim()),
-  );
+  const rows = children(element, "row").map((row) => ({
+    cells: children(row, "cell").map((cell) => (cell.textContent ?? "").trim()),
+    path: row.getAttribute("path") ?? undefined,
+  }));
   return { kind: "table", columns, rows };
 }
 

@@ -6,10 +6,16 @@ export type UiColumn = {
   label: string;
 };
 
+export type UiRow = {
+  cells: string[];
+  /** A semantic destination; the renderer decides how to navigate there. */
+  path?: string;
+};
+
 export type UiTable = {
   kind: "table";
   columns: UiColumn[];
-  rows: string[][];
+  rows: UiRow[];
 };
 
 export type UiText = {

@@ -1997,7 +1997,7 @@ html[data-viewport="mobile"] .settings-section-body {
   inset: 0;
   z-index: 100;
   display: grid;
-  grid-template-rows: 54px 1fr;
+  grid-template-rows: 54px auto 1fr;
   background: var(--bg);
 }
 .ui-spike-head {
@@ -2019,6 +2019,23 @@ html[data-viewport="mobile"] .settings-section-body {
 }
 .ui-spike-title .muted {
   font-size: 12px;
+}
+.ui-spike-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.ui-spike-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ui-spike-body {
   overflow: auto;
@@ -2059,6 +2076,14 @@ html[data-viewport="mobile"] .settings-section-body {
 }
 .ui-table tr:last-child td {
   border-bottom: 0;
+}
+.ui-row-link {
+  cursor: pointer;
+}
+.ui-row-link:hover,
+.ui-row-link:focus-visible {
+  background: var(--panel-2);
+  outline: none;
 }
 .ui-empty {
   color: var(--muted-2);
