@@ -15,11 +15,12 @@ for the host first:
 
 ```bash
 scripts/fetch-opentui.sh          # into vendor/opentui-native/, gitignored
-(cd tui && cargo run -- --socket demo/state/engine.sock)
+(cd tui && cargo run -- --socket ../demo/state/engine.sock)
 ```
 
 With the demo panel running (`scripts/dev.sh`) the socket is
-`demo/state/engine.sock`. `--socket` falls back to `ANTH_SOCKET`, then
+`demo/state/engine.sock` from the repository root, `../demo/state/engine.sock`
+from `tui/`. `--socket` falls back to `ANTH_SOCKET`, then
 `/run/anth/engine.sock`.
 
 The archive holds the static and shared libraries and the license notices. It
