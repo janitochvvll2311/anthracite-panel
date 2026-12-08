@@ -54,7 +54,7 @@ A tag is cut from the branch it publishes and is never moved or reused.
 - `wasm-tools` `1.263.0` wraps the module into a component and feeds the codegen.
   `cargo-component` is not needed.
 - Bun `1.4.4`.
-- The four Rust workspaces share one `build.target-dir` through the root
+- The Rust workspaces share one `build.target-dir` through the root
   `.cargo/config.toml`. Do not add per-workspace targets.
 
 ## Workspaces

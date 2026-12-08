@@ -38,6 +38,10 @@ fn is_files_app(app: &AppEntry) -> bool {
     app.app == FS_APP && app.tag == FS_VIEW_TAG
 }
 
+fn is_accounts_app(app: &AppEntry) -> bool {
+    app.app == ACCOUNTS_APP && app.tag == ACCOUNTS_VIEW_TAG
+}
+
 fn is_files(view: &OpenView) -> bool {
     kind_of(view) == Kind::Files
 }
@@ -168,12 +172,12 @@ pub fn build(app: &App, source: Rc<dyn Source>) -> Ui {
             .iter()
             .find(|app| is_files_app(app))
             .or_else(|| state.shell.apps.first())
-            .map(|app| (app.key.clone(), is_files_app(app)))
+            .map(|app| (app.key.clone(), is_files_app(app) || is_accounts_app(app)))
     };
     match first {
-        Some((key, is_files)) => {
+        Some((key, has_table)) => {
             ui.open_key(&key);
-            if !is_files {
+            if !has_table {
                 ui.sidebar.focus();
             }
         }
