@@ -77,6 +77,9 @@ and a change to one of them is a design change, not an implementation detail.
 | 29 | [The v0.7.0 plan](docs/design/29-v0.7-plan.md) | Phases for M6: v4 intent, sandbox L1, broker, the five apps and the release gate |
 | 30 | [Official app conventions](docs/design/30-official-app-conventions.md) | The shape the official apps share: layout, service, web family, tests and release |
 | 31 | [SDK distribution](docs/design/31-sdk-distribution.md) | The public crates and npm packages, the cargo/Bun entry points, versioning and the publish gate |
+| 32 | [Declarative UI contract](docs/design/32-declarative-ui.md) | The XML spike: manifest, `[ui]`, semantic tree, renderers and parity |
+| 33 | [Lumbre UI evaluation](docs/design/33-lumbre-ui-evaluation.md) | The Web component-layer candidate and its WidgetAdapter checklist |
+| 34 | [Rust + WebAssembly UI framework](docs/design/34-ui-framework.md) | The V1 framework: a wasm app, platform hosts, the ABI, layout and phases |
 | A | [Vertical slice](docs/design/appendix-a-vertical-slice.md) | `hello` end to end: install, approve, compose, call |
 
 ---
