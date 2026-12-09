@@ -31,6 +31,7 @@ Decisions taken during the v0.5.0 review. Binding until superseded.
 | R3.6 | No revocation in v0.5.0: uninstall or rotate the distribution key | Honest limitation; a CRL only when a fleet needs it |
 | R1.3-rev | The engine serves no UI. The panel is an application that hosts apps | A shell bundled as an app still put UI concerns in the platform; a headless engine keeps the thesis literal |
 | D-Workspace | Four Rust workspaces and three Bun ones, with a shared target dir and CI-checked forbidden edges | The isolation must be unrepresentable, not merely documented |
+| D-UI-Framework | The shared UI is a Rust component compiled to wasm; each platform host interprets the tree. V1 hosts are Web and TUI. Authoring is a builder, layout is platform-native behind a Rust abstraction, and the core components compose | The app UI is untrusted code, so it runs in a wasm sandbox on every platform; the host and the engine stay trusted |
 | D-CLI | The CLI lives in `sdk/rust/cli` and builds the `anth` binary; the distribution ships it beside the panel (refined by D-Cli-Surface) | The engine's commands are not a panel's private feature |
 | D-Remote | The engine must stay usable by a panel in another process; v0.5.0 ships only the linked mode | The API is the product boundary; an in-process shortcut would quietly close that door |
 | D-Target | One shared `build.target-dir` for the Rust workspaces | Separate workspaces buy isolation, not a second compiler |
