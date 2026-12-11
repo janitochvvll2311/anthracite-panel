@@ -9,6 +9,7 @@ use anth_contract::Error;
 use p256::elliptic_curve::sec1::ToEncodedPoint as _;
 use p256::pkcs8::DecodePrivateKey as _;
 use rsa::pkcs1::{DecodeRsaPrivateKey as _, EncodeRsaPublicKey as _};
+use rsa::pkcs8::DecodePrivateKey as _;
 use rustls_pki_types::PrivateKeyDer;
 use sha2::{Digest, Sha256};
 use x509_parser::extensions::GeneralName;
@@ -30,7 +31,7 @@ pub struct CertInfo {
 
 /// A private key this service knows how to match against a certificate.
 pub enum KeyPair {
-    Rsa(rsa::RsaPrivateKey),
+    Rsa(rsa::PrivateKey),
     P256(p256::SecretKey),
     Ed25519(ed25519_dalek::SigningKey),
 }
@@ -146,7 +147,7 @@ pub fn parse_key(pem: &str) -> Result<KeyPair, Error> {
     match key {
         PrivateKeyDer::Pkcs8(key) => {
             let der = key.secret_pkcs8_der();
-            if let Ok(key) = rsa::RsaPrivateKey::from_pkcs8_der(der) {
+            if let Ok(key) = rsa::PrivateKey::from_pkcs8_der(der) {
                 return Ok(KeyPair::Rsa(key));
             }
             if let Ok(key) = p256::SecretKey::from_pkcs8_der(der) {
@@ -160,7 +161,7 @@ pub fn parse_key(pem: &str) -> Result<KeyPair, Error> {
             ))
         }
         PrivateKeyDer::Pkcs1(key) => {
-            let key = rsa::RsaPrivateKey::from_pkcs1_der(key.secret_pkcs1_der())
+            let key = rsa::PrivateKey::from_pkcs1_der(key.secret_pkcs1_der())
                 .map_err(|error| Error::invalid(format!("reading the RSA key: {error}")))?;
             Ok(KeyPair::Rsa(key))
         }
