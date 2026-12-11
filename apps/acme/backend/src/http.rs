@@ -5,17 +5,25 @@
 //! opted in (an internal step-ca). A public CA name that resolves to a private
 //! address is refused too: the allowlist is not a DNS trust anchor.
 
+use std::future::Future;
+use std::io;
+use std::net::SocketAddr;
 use std::path::Path;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use anth_contract::Error;
 use bytes::Bytes;
 use http::header::{HeaderName, HeaderValue};
 use http::{Method, StatusCode};
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper_rustls::HttpsConnector;
+use hyper_util::client::legacy::connect::dns::{GaiResolver, Name};
+use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
+use tower_service::Service;
 use url::Url;
 
 use crate::config::is_private_ip;
@@ -38,7 +46,8 @@ impl Response {
 
 #[derive(Clone)]
 pub struct Http {
-    client: Client<HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>, Full<Bytes>>,
+    public: Client<HttpsConnector<HttpConnector<PublicResolver>>, Full<Bytes>>,
+    private: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
 }
 
 impl Http {
@@ -62,14 +71,24 @@ impl Http {
         let tls = rustls::ClientConfig::builder()
             .with_root_certificates(roots)
             .with_no_client_auth();
-        let connector = hyper_rustls::HttpsConnectorBuilder::new()
+        let mut public_http = HttpConnector::new_with_resolver(PublicResolver::default());
+        public_http.enforce_http(false);
+        let public_connector = hyper_rustls::HttpsConnectorBuilder::new()
+            .with_tls_config(tls.clone())
+            .https_or_http()
+            .enable_http1()
+            .enable_http2()
+            .wrap_connector(public_http);
+        let private_connector = hyper_rustls::HttpsConnectorBuilder::new()
             .with_tls_config(tls)
             .https_or_http()
             .enable_http1()
             .enable_http2()
             .build();
-        let client = Client::builder(TokioExecutor::new()).build(connector);
-        Ok(Self { client })
+        Ok(Self {
+            public: Client::builder(TokioExecutor::new()).build(public_connector),
+            private: Client::builder(TokioExecutor::new()).build(private_connector),
+        })
     }
 
     pub async fn request(
@@ -103,23 +122,20 @@ impl Http {
         let request = request
             .body(Full::new(Bytes::from(body)))
             .map_err(|error| Error::internal(format!("building the request: {error}")))?;
-        let answer = tokio::time::timeout(TIMEOUT, self.client.request(request))
-            .await
-            .map_err(|_| Error::unavailable(format!("the CA did not answer {url} in time")))?
-            .map_err(|error| Error::unavailable(format!("requesting {url}: {error}")))?;
+        let answer = if allow_private {
+            tokio::time::timeout(TIMEOUT, self.private.request(request))
+                .await
+                .map_err(|_| Error::unavailable(format!("the CA did not answer {url} in time")))?
+                .map_err(|error| Error::unavailable(format!("requesting {url}: {error}")))?
+        } else {
+            tokio::time::timeout(TIMEOUT, self.public.request(request))
+                .await
+                .map_err(|_| Error::unavailable(format!("the CA did not answer {url} in time")))?
+                .map_err(|error| Error::unavailable(format!("requesting {url}: {error}")))?
+        };
         let status = answer.status();
         let headers = answer.headers().clone();
-        let body = tokio::time::timeout(TIMEOUT, answer.into_body().collect())
-            .await
-            .map_err(|_| Error::unavailable(format!("the CA stalled the body of {url}")))?
-            .map_err(|error| Error::unavailable(format!("reading {url}: {error}")))?
-            .to_bytes();
-        if body.len() > RESPONSE_CAP {
-            return Err(Error::too_large(format!(
-                "the CA answer to {url} is {} bytes; the limit is {RESPONSE_CAP}",
-                body.len()
-            )));
-        }
+        let body = read_body(answer, url).await?;
         Ok(Response {
             status,
             headers,
@@ -127,6 +143,84 @@ impl Http {
             url: url.to_string(),
         })
     }
+}
+
+/// Reads the body through a hard cap, so an oversized answer is refused while
+/// it arrives instead of after the whole thing is in memory.
+async fn read_body(
+    answer: http::Response<hyper::body::Incoming>,
+    url: &str,
+) -> Result<Bytes, Error> {
+    let body = tokio::time::timeout(
+        TIMEOUT,
+        Limited::new(answer.into_body(), RESPONSE_CAP).collect(),
+    )
+    .await
+    .map_err(|_| Error::unavailable(format!("the CA stalled the body of {url}")))?
+    .map_err(|error| {
+        if error.downcast_ref::<LengthLimitError>().is_some() {
+            Error::too_large(format!(
+                "the CA answer to {url} exceeds the {RESPONSE_CAP}-byte limit"
+            ))
+        } else {
+            Error::unavailable(format!("reading {url}: {error}"))
+        }
+    })?;
+    Ok(body.to_bytes())
+}
+
+/// Resolves only public addresses; the connector never sees a private one, so a
+/// DNS answer that changes after the pre-flight check cannot reach it either.
+#[derive(Clone)]
+struct PublicResolver {
+    inner: GaiResolver,
+}
+
+impl Default for PublicResolver {
+    fn default() -> Self {
+        Self {
+            inner: GaiResolver::new(),
+        }
+    }
+}
+
+impl Service<Name> for PublicResolver {
+    type Response = std::vec::IntoIter<SocketAddr>;
+    type Error = io::Error;
+    type Future =
+        Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send + 'static>>;
+
+    fn poll_ready(&mut self, _context: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, name: Name) -> Self::Future {
+        let mut inner = self.inner.clone();
+        Box::pin(async move {
+            let addresses = inner
+                .call(name)
+                .await
+                .map_err(|error| io::Error::other(error.to_string()))?;
+            only_public(addresses)
+        })
+    }
+}
+
+/// Keeps the public addresses and refuses a name that has no public one.
+fn only_public(
+    addresses: impl IntoIterator<Item = SocketAddr>,
+) -> Result<std::vec::IntoIter<SocketAddr>, io::Error> {
+    let public: Vec<SocketAddr> = addresses
+        .into_iter()
+        .filter(|address| !is_private_ip(address.ip()))
+        .collect();
+    if public.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the CA resolves only to private addresses",
+        ));
+    }
+    Ok(public.into_iter())
 }
 
 /// Resolves the host and refuses a private target. Called for every request when
@@ -179,5 +273,29 @@ mod tests {
         let url = Url::parse("https://127.0.0.1:14000/dir").expect("url");
         let error = ensure_public_target(&url).await.expect_err("denied");
         assert!(error.to_string().contains("private"));
+    }
+
+    #[test]
+    fn the_connector_resolver_drops_every_private_address() {
+        // A public answer followed by a private one must not let the connector
+        // dial the private address: the filtered list is what it connects to.
+        let kept: Vec<SocketAddr> = only_public([
+            "203.0.113.5:443".parse().expect("public"),
+            "127.0.0.1:443".parse().expect("loopback"),
+            "[::1]:443".parse().expect("loopback"),
+        ])
+        .expect("one public address")
+        .collect();
+        assert_eq!(kept, vec!["203.0.113.5:443".parse().unwrap()]);
+    }
+
+    #[test]
+    fn a_name_with_no_public_address_is_refused() {
+        let error = only_public([
+            "127.0.0.1:443".parse().expect("loopback"),
+            "10.0.0.2:443".parse().expect("private"),
+        ])
+        .expect_err("denied");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     }
 }
