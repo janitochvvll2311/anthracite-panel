@@ -6,7 +6,8 @@ Anthracite is a headless engine that composes apps; a panel is the application
 that hosts them. Read `DESIGN.md` first: it is the architecture of record and its
 decision log is binding. The user, operator and app-author manual is
 `docs/guide/README.md`; it describes the shipped behaviour and links back here
-and to the design where the reason matters.
+and to the design where the reason matters. The engine, panel and integration
+tests are Linux-only (uids, Landlock, PTY).
 
 ## State
 
@@ -16,24 +17,11 @@ cleanup (TypeScript 5.9.3, refreshed generated client and `hello` component).
 The six public crates and the six `@anth-panel/*` packages are published at
 `0.8.2`.
 
-`v0.8.0` is the App SDK: `cargo anth` / `anth` for Rust and `bunx @anth-panel/cli`
-for Bun. The six public crates (`anth-error`, `anth-bundle`, `anth-guest`,
-`anth-service`, `anth-client`, `cargo-anth`) are published on crates.io and the
-six `@anth-panel/*` packages on npm; the four variants, `SHA256SUMS` and the
-per-app bundles are in the `v0.8.0` GitHub Release. The contract is
-`docs/design/31-sdk-distribution.md` and ADRs 0013–0018; the close report is
-`docs/features/app-sdk/report.md`.
-
-`v0.7.0` is the previous release: manifest v4, sandbox L1 and the port
-capability, the broker/audit/surface exports, and the five edge apps (`certs`,
-`acme`, `proxy`, `containers`, `store`). The edge composition is
-`compositions/edge.toml`; the removal matrix is
-`engine/api/tests/golden.rs`; the release gate and manual QA are
-`docs/guide/release-notes.md` and `docs/guide/edge-qa.md`. Its close report is
-`docs/features/v0-7-0/report.md`.
-
-Previous lines are preserved in the design, the guide and the feature reports;
-their tags are not guaranteed to exist. Do not copy code from an old line.
+`v0.8.0` is the App SDK (`cargo anth` / `anth` and `bunx @anth-panel/cli`); its
+contract is `docs/design/31-sdk-distribution.md` and ADRs 0013–0018. `v0.7.0` is
+the edge line: manifest v4, sandbox L1 and the five edge apps. Previous lines
+are preserved in the design, the guide and the feature reports; their tags are
+not guaranteed to exist. Do not copy code from an old line.
 
 ## Tags
 
@@ -48,18 +36,22 @@ A tag is cut from the branch it publishes and is never moved or reused.
 ## Toolchain
 
 - Rust `1.99.1` (`rust-toolchain.toml`).
-- Installed targets: `x86_64-unknown-linux-musl`, `wasm32-unknown-unknown` and
-  `wasm32-wasip2`. **Apps build for `wasm32-unknown-unknown`**; `wasm32-wasip2`
-  links WASI and every app built with it would fail the world check.
+- Targets in the toolchain: `x86_64-unknown-linux-musl` and
+  `wasm32-unknown-unknown`. **Apps build for `wasm32-unknown-unknown`**;
+  `wasm32-wasip2` links WASI and every app built with it would fail the world
+  check.
 - `wasm-tools` `1.263.0` wraps the module into a component and feeds the codegen.
   `cargo-component` is not needed.
 - Bun `1.4.4`.
 - The four Rust workspaces share one `build.target-dir` through the root
   `.cargo/config.toml`. Do not add per-workspace targets.
+- There is **no root `Cargo.toml` and no root `package.json`**: run `cargo` inside
+  a workspace (or with `--manifest-path`) and `bun install` in each package.
+  A bare `cargo fmt --all` or `bun run build` at the repo root does not work.
 
 ## Workspaces
 
-Four Rust workspaces and three Bun ones. They are separate on purpose: a
+Four Rust workspaces and their Bun packages. They are separate on purpose: a
 dependency that should not exist becomes unrepresentable instead of discouraged.
 
 - `engine/` — the platform: `contract`, `runtime`, `compose`, `auth`, `api`,
@@ -71,66 +63,114 @@ dependency that should not exist becomes unrepresentable instead of discouraged.
   CLI behind `cargo anth` and `anth app ...`).
 - `panel/backend/` — the official panel binary; links the SDK, mounts the engine
   router, wires the CLI and embeds `panel/frontend/dist`.
-- `apps/` — app bundles. Its own workspace; never built for the host.
-- Bun: `sdk/ts/`, `panel/frontend/`, `apps/*/frontend/`.
+- `apps/` — app bundles. Its own workspace; never built for the host. Only
+  `hello` is a member; the system apps build through `apps/<app>/build.sh` and
+  the demo bundles through `demo/emulator`.
+- Bun: `sdk/ts/*` (panel, client, cli, create-app, bun-plugin, wit),
+  `panel/frontend/`, `apps/*/frontend/`.
 
-The forbidden edges are listed in `docs/design/10-workspace.md` and checked in CI with
-`cargo metadata`. `panel/backend` must not depend on `engine/*` directly, and apps
-must not depend on the panel SDK.
+`demo/emulator/` and `demo/sessions/` are standalone manifests with their own
+`[workspace]`; CI tests them separately. The demo's eight system apps share the
+emulator binary under the real app ids.
+
+The forbidden edges are listed in `docs/design/10-workspace.md` and checked in CI:
+
+```bash
+bun scripts/check-edges.mjs
+```
+
+`panel/backend` must not depend on `engine/*` directly, `engine/*` must not depend
+on the SDK/panel/apps, and apps must not depend on the panel SDK.
 
 ## Commands
 
 ```bash
+# Build
+cargo build --manifest-path engine/Cargo.toml -p anth-engine
+cargo build --manifest-path sdk/rust/Cargo.toml -p anth-cli -p anth-signer -p anth-conformance
+(cd panel/frontend && bun install && bun run build)   # required: the panel embeds dist
+cargo build --manifest-path panel/backend/Cargo.toml
+
+# Test (the three main Rust workspaces)
 (cd engine && cargo test --workspace)
 (cd sdk/rust && cargo test --workspace)
 (cd panel/backend && cargo test --workspace)
 
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings   # inside each workspace
+# Test the demo tools and the Bun packages
+cargo test --manifest-path demo/emulator/Cargo.toml
+cargo test --manifest-path demo/sessions/Cargo.toml
+(cd panel/frontend && bun test)
+(cd sdk/ts/panel && bun test)
+(cd sdk/ts/client && bun test && bun run typecheck)
 
-bun install && bun run build                            # from the repo root
+# A single Rust test binary or case
+(cd engine && cargo test -p anth-api --test golden)
+(cd sdk/rust && cargo test -p anth-cli --test doctor)
+(cd sdk/ts/panel && bun test src/<name>.test.ts)
 
-# the panel dev server on 127.0.0.1:5173 (ANTH_DEV_LISTEN=0.0.0.0:5173 for a preview)
+# Format and lint (must run per workspace; root has no manifest)
+(cd engine && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings)
+(cd sdk/rust && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings)
+cargo fmt --manifest-path panel/backend/Cargo.toml --all --check
+cargo clippy --manifest-path panel/backend/Cargo.toml --all-targets -- -D warnings
+cargo fmt --manifest-path apps/Cargo.toml --all --check
+cargo fmt --manifest-path demo/emulator/Cargo.toml --all --check
+
+# CI also lints/tests the engine's parser feature
+(cd engine && cargo clippy -p anth-contract --features parse --all-targets -- -D warnings)
+(cd engine && cargo test -p anth-contract --features parse)
+```
+
+Codegen and committed artifacts:
+
+```bash
+# WIT -> generated Rust/TS clients and the app command table
+bun scripts/codegen.ts apps/hello --check    # CI gate
+bun scripts/codegen.ts apps/hello            # regenerate
+
+# Rebuild hello's component and fail if the committed wasm/manifest hash drifted
+scripts/build-app.sh --check apps/hello
+```
+
+Generated clients, `apps/hello/wasm/app.wasm` and the app `frontend/dist/*.js`
+modules are committed. Edit the source or the generator, never the generated
+output by hand. CI runs `scripts/build-app.sh --check` and `git diff --exit-code`.
+
+Dev, demo and end-to-end:
+
+```bash
+# Panel dev server (rebuilds the shell when it is stale), 127.0.0.1:5173
 scripts/dev.sh
+# ANTH_DEV_LISTEN=0.0.0.0:5173 makes it --allow-remote; demo config is unsigned
 
-# the external-bundle acid test: build, sign, install, compose, serve, answer
-scripts/acid-test.sh
+# Demo bundles (only needed after editing a frontend)
+apps/build-frontends.sh
+cargo build --manifest-path demo/emulator/Cargo.toml --release
+cargo run --manifest-path demo/emulator/Cargo.toml --release --bin bundle-emulator -- \
+    --binary target/release/host-emulator --out demo/dist
 
-# the SDK CLI gate: a project in /tmp builds, signs and verifies
-scripts/sdk-cli-test.sh
-
-# package/dry-run/publish the public Rust SDK in dependency order
-scripts/release-sdk.sh --check
-
-# build/pack/publish the @anth-panel npm packages
-scripts/release-npm.sh --check
-
-# publish the four images to GHCR (skopeo login first)
-scripts/release-ghcr.sh --images <release-images-dir> --public
-
-# browser e2e against a running panel (tests/e2e/README.md)
+# Browser e2e needs a running panel past first boot and its operator password
 (cd tests/e2e && bun install)
 (cd tests/e2e && ANTH_PANEL_URL=http://127.0.0.1:5173 ANTH_PANEL_PASSWORD=... bun run test)
+```
 
-# a release: compile the public key in, sign every app bundle (private key local)
+Release and bundle gates (keep for bundle/signing/composition changes):
+
+```bash
+scripts/acid-test.sh          # external bundle: build, sign, install, compose, serve, answer
+scripts/sdk-cli-test.sh       # a project in /tmp builds, signs and verifies
+scripts/release-sdk.sh --check
+scripts/release-npm.sh --check
 scripts/release.sh --key <private-key> [--out release]
-
-# the four distribution archives from a signed release
 scripts/release-variants.sh --release <signed-release-dir>
-
-# Docker images for those variants (docker load -i <tar.gz>)
 scripts/release-images.sh --variants <staged-variants-dir>
-
-# every signed bundle as standalone assets (per-app installs)
 scripts/release-bundles.sh --release <signed-release-dir> [--out <dir>]
-
-# an app bundle (the SDK wraps these three steps)
-cargo build --manifest-path apps/Cargo.toml --release --target wasm32-unknown-unknown
-wasm-tools component embed --world app apps/<app>/wit <module>.wasm -o embedded.wasm
-wasm-tools component new embedded.wasm -o wasm/<name>.wasm
+scripts/release-ghcr.sh --images <release-images-dir> --public   # skopeo login first
 ```
 
 A release build of the panel fails without `panel/frontend/dist`, by design.
+Scratch state and build work goes in `/tmp/anthracite-panel`, never the `/tmp`
+root.
 
 ## Rules
 
@@ -142,5 +182,6 @@ A release build of the panel fails without `panel/frontend/dist`, by design.
 - Docs are written in English.
 - The `demo` and `demo-sessions` variants carry all eight emulated system
   bundles under the system app ids. A demo with fewer is not a release.
-- Scratch state goes in `/tmp/anthracite-panel`, never the `/tmp` root.
+- Do not hand-edit generated clients, committed `dist` modules or `hello`'s
+  committed component; update the source/generator and re-run the command.
 - Do not switch, merge or rebase branches unless asked.
