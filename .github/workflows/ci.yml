@@ -86,6 +86,16 @@ jobs:
       - name: Format
         run: cargo fmt --manifest-path apps/Cargo.toml --all --check
 
+      # Native backends are their own workspaces with their own lockfiles: the
+      # guest build above does not compile them, so a dependency bump can break
+      # a shipped bundle without any check going red.
+      - name: Check the native app backends
+        run: |
+          set -eu
+          for manifest in apps/*/backend/Cargo.toml; do
+            cargo check --manifest-path "$manifest" --all-targets
+          done
+
       # No `wit/deps` is committed: hello's build script mirrors the SDK
       # catalog, which is what proves the guest facade injects it.
       - name: Build and verify the committed component
